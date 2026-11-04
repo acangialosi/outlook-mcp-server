@@ -3,7 +3,6 @@
 A Streamable HTTP MCP server for personal Outlook.com, Hotmail and Live accounts, using Microsoft Graph.
 Each user signs into their own account. Work/school accounts are rejected.
 
-**Publication is pending explicit owner approval; keep repository visibility PRIVATE.**
 This source repository contains application source only, with no infrastructure, credentials or
 production configuration.
 
