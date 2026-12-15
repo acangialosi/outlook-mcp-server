@@ -1,0 +1,51 @@
+name: Ensure CI on main
+
+# Workaround: merges made with GITHUB_TOKEN (the Dependabot auto-merge workflow) don't trigger other
+# workflows, so the resulting main commit gets no `test`, `docker`, `security` checks, and Auto release
+# (which requires those checks on the exact commit) never ships it. Hourly, before Auto release's :23 run,
+# this starts CI for main's head commit if those checks are missing. workflow_dispatch is the one event
+# GITHUB_TOKEN may trigger. Remove once merges use a GitHub App token (deploy repo backlog issue #66).
+on:
+  schedule:
+    - cron: "2 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ensure:
+    if: github.repository == 'acangialosi/outlook-mcp-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch ci.yml
+      checks: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Start CI for main's head commit if its required checks are missing
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          have=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions") | .name] | unique | join(" ")')
+          missing=""
+          for name in test docker security; do
+            [[ " $have " == *" $name "* ]] || missing="$missing $name"
+          done
+          if [ -z "$missing" ]; then
+            echo "main ${sha:0:7} already has test, docker and security checks."
+            exit 0
+          fi
+          active=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$active" != "0" ]; then
+            echo "CI for main ${sha:0:7} is already queued or running."
+            exit 0
+          fi
+          echo "main ${sha:0:7} is missing:$missing; starting CI."
+          gh workflow run ci.yml --repo "$REPO" --ref main
+          echo "Started CI for main ${sha:0:7} (missing:$missing)." >> "$GITHUB_STEP_SUMMARY"
