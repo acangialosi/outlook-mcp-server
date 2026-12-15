@@ -38,6 +38,11 @@ export interface Config {
   trustProxy: boolean;
   /** If set, only these personal Microsoft accounts (lowercase emails) may connect. */
   allowedUsers?: Set<string>;
+  /**
+   * If set, OAuth clients may only use redirect URIs on these exact hosts (lowercase). Private-use schemes
+   * are then refused. Defends against consent phishing through open dynamic client registration.
+   */
+  allowedRedirectHosts?: Set<string>;
 }
 
 const schema = z.object({
@@ -54,6 +59,10 @@ const schema = z.object({
   AZURE_TABLE_NAME: z.string().regex(/^[A-Za-z][A-Za-z0-9]{2,62}$/).default("outlookmcp"),
   ALLOWED_USERS: z.string().optional(),
   TRUST_PROXY: z.enum(["true", "false"]).default("false"),
+  ALLOWED_REDIRECT_HOSTS: z.string().optional().refine((value) => !value?.trim() ||
+    value.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)
+      .every((h) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$|^\[[0-9a-f:]+\]$/.test(h)),
+  "ALLOWED_REDIRECT_HOSTS must be comma-separated host names (no scheme, port or path)."),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -74,6 +83,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(value.AZURE_TABLE_ENDPOINT ? { tableEndpoint: value.AZURE_TABLE_ENDPOINT } : {}),
     tableName: value.AZURE_TABLE_NAME,
     trustProxy: value.TRUST_PROXY === "true",
+    ...(value.ALLOWED_REDIRECT_HOSTS?.trim() ? {
+      // Canonicalize with the same URL parser used for matching (e.g. [0:0:0:0:0:0:0:1] -> [::1]).
+      allowedRedirectHosts: new Set(value.ALLOWED_REDIRECT_HOSTS.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)
+        .map((h) => new URL(`http://${h}/`).hostname)),
+    } : {}),
     ...(value.ALLOWED_USERS?.trim() ? {
       allowedUsers: new Set(value.ALLOWED_USERS.split(",").map((u) => u.trim().toLowerCase()).filter(Boolean)),
     } : {}),

@@ -108,6 +108,18 @@ function redirectMatches(registered: string, requested: string): boolean {
   }
 }
 
+/** With an allowlist configured, a redirect URI must be https or http loopback on an exactly listed host. */
+function redirectHostAllowed(value: string, allowed: Set<string> | undefined): boolean {
+  if (!allowed) return true;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && !isLoopback(url)) return false;
+    return allowed.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function sameResource(value: string, mcpUrl: string): boolean {
   const strip = (s: string) => s.replace(/#.*$/, "").replace(/\/$/, "");
   return strip(value) === strip(mcpUrl);
@@ -253,6 +265,9 @@ export class OAuthServer implements OAuthTokenVerifier {
     if (!meta.redirect_uris.every(validRedirectUri)) {
       return oauthError("invalid_redirect_uri", "Redirect URIs must be https, http loopback, or a private-use scheme.");
     }
+    if (!meta.redirect_uris.every((uri) => redirectHostAllowed(uri, this.config.allowedRedirectHosts))) {
+      return oauthError("invalid_redirect_uri", "This server does not accept that redirect URI host.");
+    }
     if (!meta.grant_types.every((g) => g === "authorization_code" || g === "refresh_token") ||
         !meta.response_types.every((r) => r === "code")) {
       return oauthError("invalid_client_metadata", "Only the authorization_code and refresh_token grants are supported.");
@@ -294,6 +309,8 @@ export class OAuthServer implements OAuthTokenVerifier {
       (!redirectUri && client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
     if (!registered) return htmlPage("Invalid redirect", "<h1>Invalid redirect</h1><p>The application's redirect address does not match its registration.</p>", 400);
     const target = redirectUri || registered;
+    // Also enforced here, for clients registered before the allowlist was configured. Never redirect.
+    if (!redirectHostAllowed(target, this.config.allowedRedirectHosts)) return this.redirectNotAllowed();
 
     const state = params.get("state") ?? undefined;
     const fail = (code: string, description: string) => this.clientRedirect(target, { error: code, error_description: description, state });
@@ -344,6 +361,10 @@ export class OAuthServer implements OAuthTokenVerifier {
     const txnId = form.get("txn") ?? "";
     const txn = txnId ? await this.store.get<TxnRecord>("txn", txnId) : undefined;
     if (!txn || !this.boundToBrowser(request, txnId, txn)) return this.expired();
+    if (!redirectHostAllowed(txn.redirectUri, this.config.allowedRedirectHosts)) {
+      await this.store.delete("txn", txnId);
+      return this.redirectNotAllowed({ "Set-Cookie": this.bindingCookie(txnId, "", 0) });
+    }
     if (form.get("decision") !== "allow") {
       await this.store.delete("txn", txnId);
       return this.clientRedirect(txn.redirectUri, { error: "access_denied", error_description: "The user declined.", state: txn.state },
@@ -360,6 +381,8 @@ export class OAuthServer implements OAuthTokenVerifier {
     const txn = txnId ? await this.store.take<TxnRecord>("txn", txnId) : undefined;
     if (!txn || !txn.consented || !this.boundToBrowser(request, txnId, txn)) return this.expired();
     const clear = { "Set-Cookie": this.bindingCookie(txnId, "", 0) };
+    // A sign-in started before the allowlist was set or tightened must not complete to a now-disallowed host.
+    if (!redirectHostAllowed(txn.redirectUri, this.config.allowedRedirectHosts)) return this.redirectNotAllowed(clear);
     const fail = (code: string, description: string) =>
       this.clientRedirect(txn.redirectUri, { error: code, error_description: description, state: txn.state }, clear);
 
@@ -399,7 +422,8 @@ export class OAuthServer implements OAuthTokenVerifier {
     await this.store.put("code", hashToken(authCode), {
       grantId, clientId: txn.clientId, redirectUri: txn.redirectUri, codeChallenge: txn.codeChallenge,
     } satisfies CodeRecord, TTL.code);
-    console.log(`Authorized grant for ${username ?? signIn.user.id}`);
+    // Log the opaque account ID, never the email address.
+    console.log("Authorized grant for account %s", signIn.user.id);
     return this.clientRedirect(txn.redirectUri, { code: authCode, state: txn.state }, clear);
   }
 
@@ -591,6 +615,11 @@ export class OAuthServer implements OAuthTokenVerifier {
   private boundToBrowser(request: Request, txnId: string, txn: TxnRecord): boolean {
     const value = cookies(request).get(`${this.cookiePrefix}${txnId.slice(0, 16)}`);
     return !!value && safeEqual(hashToken(value), txn.bindingHash);
+  }
+
+  /** Local error for a redirect host outside ALLOWED_REDIRECT_HOSTS; never redirects. */
+  private redirectNotAllowed(headers: Record<string, string> = {}): Response {
+    return htmlPage("Application not allowed", "<h1>Application not allowed</h1><p>This server does not accept sign-ins for this application's redirect address.</p>", 400, headers);
   }
 
   private expired(): Response {
