@@ -978,3 +978,81 @@ describe("mailbox tools", () => {
     await mcp.close();
   });
 });
+
+describe("redirect host allowlist (ALLOWED_REDIRECT_HOSTS)", () => {
+  let restoreFetch;
+  beforeEach(() => { restoreFetch = globalThis.fetch; });
+  afterEach(() => { globalThis.fetch = restoreFetch; });
+  const register = (app, uris) => call(app, "/register", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_name: "Lookalike", redirect_uris: uris, token_endpoint_auth_method: "none" }),
+  });
+
+  it("parses and validates the setting", () => {
+    const base = { PUBLIC_URL: BASE, ENTRA_CLIENT_ID: "6f1c3b52-2d0e-4c7a-9b51-0c2f4e8a7d13",
+      ENTRA_CLIENT_SECRET: "test-secret-value", TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("base64") };
+    assert.deepEqual([...loadConfig({ ...base, ALLOWED_REDIRECT_HOSTS: " Client.Example, localhost ,," }).allowedRedirectHosts],
+      ["client.example", "localhost"]);
+    assert.equal(loadConfig(base).allowedRedirectHosts, undefined, "absent keeps the default behavior");
+    for (const bad of ["https://client.example", "client.example:443", "client.example/cb", "*.example", "a b"]) {
+      assert.throws(() => loadConfig({ ...base, ALLOWED_REDIRECT_HOSTS: bad }), /ALLOWED_REDIRECT_HOSTS/, bad);
+    }
+  });
+
+  it("registers only https or loopback redirects on exactly listed hosts", async () => {
+    const { app } = setup({ ALLOWED_REDIRECT_HOSTS: "client.example,localhost" });
+    for (const uri of ["https://evil.example/callback", "https://sub.client.example/callback", "https://client.example.evil.example/cb",
+      "http://client.example/callback", "myapp://callback", "http://127.0.0.1:5000/cb"]) {
+      const response = await register(app, [uri]);
+      assert.equal(response.status, 400, uri);
+      assert.equal((await response.json()).error, "invalid_redirect_uri", uri);
+    }
+    const mixed = await register(app, [CLIENT_REDIRECT, "https://evil.example/callback"]);
+    assert.equal(mixed.status, 400, "every redirect URI must be allowed");
+    for (const uri of [CLIENT_REDIRECT, "http://localhost:43123/callback"]) {
+      assert.equal((await register(app, [uri])).status, 201, uri);
+    }
+  });
+
+  it("completes the normal flow for an allowed client", async () => {
+    const env = setup({ ALLOWED_REDIRECT_HOSTS: "client.example" });
+    globalThis.fetch = env.ms.fetchFake;
+    const { client, code, verifier } = await authorize(env.app);
+    assert.equal((await exchange(env.app, client, code, verifier)).status, 200);
+  });
+
+  it("blocks authorization for a client registered before the allowlist, without redirecting", async () => {
+    const config = (extra) => loadConfig({ PUBLIC_URL: BASE, ENTRA_CLIENT_ID: "6f1c3b52-2d0e-4c7a-9b51-0c2f4e8a7d13",
+      ENTRA_CLIENT_SECRET: "test-secret-value", TOKEN_ENCRYPTION_KEY: key, ...extra });
+    const key = randomBytes(32).toString("base64");
+    const store = new MemoryStore(new Sealer(Buffer.from(key, "base64")));
+    const entra = new EntraClient("6f1c3b52-2d0e-4c7a-9b51-0c2f4e8a7d13", "test-secret-value", `${BASE}/oauth/callback`, fakeMicrosoft().fetchFake);
+    const before = createApp(config({}), new OAuthServer(config({}), store, entra));
+    const registered = await register(before, ["https://evil.example/callback"]);
+    assert.equal(registered.status, 201);
+    const { client_id } = await registered.json();
+
+    const allowCfg = config({ ALLOWED_REDIRECT_HOSTS: "client.example" });
+    const after = createApp(allowCfg, new OAuthServer(allowCfg, store, entra));
+    const page = await call(after, `/authorize?${new URLSearchParams({ response_type: "code", client_id,
+      redirect_uri: "https://evil.example/callback", code_challenge: "x".repeat(43), code_challenge_method: "S256", state: "s" })}`);
+    assert.equal(page.status, 400);
+    assert.equal(page.headers.get("location"), null, "never redirects to a disallowed host");
+    assert.match(await page.text(), /Application not allowed/);
+  });
+
+  it("logs the account ID, not the email address, on sign-in", async () => {
+    const env = setup({ fake: { username: "person@example.com" } });
+    globalThis.fetch = env.ms.fetchFake;
+    const logged = [];
+    const original = console.log;
+    console.log = (...args) => { logged.push(args.join(" ")); };
+    try {
+      await authorize(env.app);
+    } finally {
+      console.log = original;
+    }
+    assert.ok(logged.some((line) => line.includes("Authorized grant for account")), logged.join("\n"));
+    assert.ok(!logged.some((line) => line.includes("person@example.com")), "email address must not be logged");
+  });
+});
