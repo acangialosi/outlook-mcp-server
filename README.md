@@ -63,6 +63,7 @@ Do not commit the resulting values. Point an OAuth-capable MCP client at `http:/
 | `AZURE_TABLE_NAME` | Optional; default `outlookmcp` |
 | `ALLOWED_USERS` | Optional comma-separated account addresses; absent permits any personal account |
 | `TRUST_PROXY` | Optional `true` or `false`; default `false`, rate limits use the connection address |
+| `ALLOWED_REDIRECT_HOSTS` | Optional comma-separated host names (e.g. your MCP client's callback host and `localhost`). When set, client registration and authorization accept only https or loopback redirect URIs on exactly these hosts, which blocks consent phishing through lookalike clients; absent keeps any valid redirect URI |
 
 Without Table storage, encrypted in-memory storage is used and sign-ins disappear on restart.
 Do not use the development memory store for durable production sessions.

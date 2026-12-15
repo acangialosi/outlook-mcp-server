@@ -6,14 +6,22 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
+    # Supply-chain buffer: wait 7 days after a release before proposing it, so a hijacked version is
+    # usually caught upstream first. Dependabot security updates are not delayed.
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
     ignore:
       # Stay on the current Node LTS line; move to a new major deliberately, once it becomes LTS.
       - dependency-name: node
