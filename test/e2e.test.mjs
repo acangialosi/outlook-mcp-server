@@ -1045,6 +1045,43 @@ describe("redirect host allowlist (ALLOWED_REDIRECT_HOSTS)", () => {
     assert.match(await page.text(), /Application not allowed/);
   });
 
+  it("refuses at consent and callback a sign-in started before the allowlist, without redirecting", async () => {
+    const key = randomBytes(32).toString("base64");
+    const config = (extra) => loadConfig({ PUBLIC_URL: BASE, ENTRA_CLIENT_ID: "6f1c3b52-2d0e-4c7a-9b51-0c2f4e8a7d13",
+      ENTRA_CLIENT_SECRET: "test-secret-value", TOKEN_ENCRYPTION_KEY: key, ...extra });
+    const store = new MemoryStore(new Sealer(Buffer.from(key, "base64")));
+    const ms = fakeMicrosoft();
+    globalThis.fetch = ms.fetchFake;
+    const entra = new EntraClient("6f1c3b52-2d0e-4c7a-9b51-0c2f4e8a7d13", "test-secret-value", `${BASE}/oauth/callback`, ms.fetchFake);
+    const before = createApp(config({}), new OAuthServer(config({}), store, entra));
+    const allowCfg = config({ ALLOWED_REDIRECT_HOSTS: "other.example" });
+    const after = createApp(allowCfg, new OAuthServer(allowCfg, store, entra));
+
+    // Consent page shown before the allowlist; consent submitted after it.
+    const reg = await (await register(before, [CLIENT_REDIRECT])).json();
+    const authUrl = `/authorize?${new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: CLIENT_REDIRECT,
+      code_challenge: "x".repeat(43), code_challenge_method: "S256", state: "s" })}`;
+    const page = await call(before, authUrl);
+    const txn = /name="txn" value="([^"]+)"/.exec(await page.text())[1];
+    const cookie = page.headers.get("set-cookie").split(";")[0];
+    const consent = await call(after, "/authorize/consent", { ...form({ txn, decision: "allow" }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie, Origin: BASE } });
+    assert.equal(consent.status, 400);
+    assert.equal(consent.headers.get("location"), null);
+
+    // Consent given before the allowlist; Microsoft callback arrives after it.
+    const page2 = await call(before, authUrl);
+    const txn2 = /name="txn" value="([^"]+)"/.exec(await page2.text())[1];
+    const cookie2 = page2.headers.get("set-cookie").split(";")[0];
+    const consented = await call(before, "/authorize/consent", { ...form({ txn: txn2, decision: "allow" }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie2, Origin: BASE } });
+    assert.equal(consented.status, 302);
+    const callback = await call(after, `/oauth/callback?code=entra-code&state=${encodeURIComponent(txn2)}`, { headers: { Cookie: cookie2 } });
+    assert.equal(callback.status, 400);
+    assert.equal(callback.headers.get("location"), null, "no authorization code is sent to the disallowed host");
+    assert.equal(ms.calls.token.length, 0, "the Microsoft code is never redeemed");
+  });
+
   it("logs the account ID, not the email address, on sign-in", async () => {
     const env = setup({ fake: { username: "person@example.com" } });
     globalThis.fetch = env.ms.fetchFake;

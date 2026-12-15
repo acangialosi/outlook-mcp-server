@@ -310,9 +310,7 @@ export class OAuthServer implements OAuthTokenVerifier {
     if (!registered) return htmlPage("Invalid redirect", "<h1>Invalid redirect</h1><p>The application's redirect address does not match its registration.</p>", 400);
     const target = redirectUri || registered;
     // Also enforced here, for clients registered before the allowlist was configured. Never redirect.
-    if (!redirectHostAllowed(target, this.config.allowedRedirectHosts)) {
-      return htmlPage("Application not allowed", "<h1>Application not allowed</h1><p>This server does not accept sign-ins for this application's redirect address.</p>", 400);
-    }
+    if (!redirectHostAllowed(target, this.config.allowedRedirectHosts)) return this.redirectNotAllowed();
 
     const state = params.get("state") ?? undefined;
     const fail = (code: string, description: string) => this.clientRedirect(target, { error: code, error_description: description, state });
@@ -363,6 +361,10 @@ export class OAuthServer implements OAuthTokenVerifier {
     const txnId = form.get("txn") ?? "";
     const txn = txnId ? await this.store.get<TxnRecord>("txn", txnId) : undefined;
     if (!txn || !this.boundToBrowser(request, txnId, txn)) return this.expired();
+    if (!redirectHostAllowed(txn.redirectUri, this.config.allowedRedirectHosts)) {
+      await this.store.delete("txn", txnId);
+      return this.redirectNotAllowed({ "Set-Cookie": this.bindingCookie(txnId, "", 0) });
+    }
     if (form.get("decision") !== "allow") {
       await this.store.delete("txn", txnId);
       return this.clientRedirect(txn.redirectUri, { error: "access_denied", error_description: "The user declined.", state: txn.state },
@@ -379,6 +381,8 @@ export class OAuthServer implements OAuthTokenVerifier {
     const txn = txnId ? await this.store.take<TxnRecord>("txn", txnId) : undefined;
     if (!txn || !txn.consented || !this.boundToBrowser(request, txnId, txn)) return this.expired();
     const clear = { "Set-Cookie": this.bindingCookie(txnId, "", 0) };
+    // A sign-in started before the allowlist was set or tightened must not complete to a now-disallowed host.
+    if (!redirectHostAllowed(txn.redirectUri, this.config.allowedRedirectHosts)) return this.redirectNotAllowed(clear);
     const fail = (code: string, description: string) =>
       this.clientRedirect(txn.redirectUri, { error: code, error_description: description, state: txn.state }, clear);
 
@@ -611,6 +615,11 @@ export class OAuthServer implements OAuthTokenVerifier {
   private boundToBrowser(request: Request, txnId: string, txn: TxnRecord): boolean {
     const value = cookies(request).get(`${this.cookiePrefix}${txnId.slice(0, 16)}`);
     return !!value && safeEqual(hashToken(value), txn.bindingHash);
+  }
+
+  /** Local error for a redirect host outside ALLOWED_REDIRECT_HOSTS; never redirects. */
+  private redirectNotAllowed(headers: Record<string, string> = {}): Response {
+    return htmlPage("Application not allowed", "<h1>Application not allowed</h1><p>This server does not accept sign-ins for this application's redirect address.</p>", 400, headers);
   }
 
   private expired(): Response {
