@@ -171,9 +171,16 @@ domains. It reports categories/paths, not detected values. Fixtures use reserved
 unfilled placeholders. Local `.env` must be removed from the tree before running this hygiene gate.
 The scanner's own exact synthetic-ID table is permitted only to define those test exceptions.
 
+The same gate rejects references to non-public systems (other repositories, their workflows, issues or
+schedules) in files, in every commit message and diff on every ref, and in pull-request titles and
+descriptions: `bash scripts/security-scan.sh history .` or `node scripts/operational-hygiene.mjs --history .`.
+It reports categories and commit ids only, never the matched text. Write commit and PR text so it stands
+alone; CI re-checks a pull request when its title or description is edited.
+
 Generated `.git`, `node_modules`, `dist` and active `.security-selftest-work` are excluded; never export
-those directories. No private-value denylist is stored here. The gate cannot recognize arbitrary resource
-names, custom domains, obfuscated/encoded data, or sensitive prose, and does not inspect history.
+those directories. No plain-text denylist of private values is stored here; vocabulary that would identify
+any non-public system is kept only as digests. The tree gate cannot recognize arbitrary resource
+names, custom domains, obfuscated/encoded data, or sensitive prose.
 Full-history secret scanning and human/read-only publication review remain mandatory; passing hygiene
 alone never approves publishing additional content or changing visibility.
 Do not upload source to third-party analysis services.

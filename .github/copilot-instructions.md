@@ -21,6 +21,8 @@ This application repository is public with owner approval.
   original collection. Do not relax authentication, authorization, scope or write safeguards.
 - Keep secrets, non-synthetic personal email, operational endpoints/IDs, deployment files and artifacts
   out of source, documentation and history. Hygiene is an additional heuristic, not publication approval.
+- Commit messages, PR titles/descriptions, comments and docs must stand alone: no references to non-public
+  repositories, systems, workflows, issues or schedules. CI rejects known patterns in files, history and PR text.
 
 ## Runtime-contract assessment
 

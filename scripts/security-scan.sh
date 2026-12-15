@@ -4,6 +4,8 @@
 #   security-scan.sh secrets <repo>  gitleaks over every ref's history and every commit message
 #   security-scan.sh sast    <dir>   Semgrep (ERROR/WARNING findings fail)
 #   security-scan.sh hygiene <dir>   operational-information checks of the working tree
+#   security-scan.sh history <repo> non-public-reference checks of every commit message and diff on every ref,
+#                                    and of the PR_TITLE / PR_BODY environment variables
 #   security-scan.sh selftest        plants one problem per gate in throwaway fixtures; every gate must fail
 # Needs: GITLEAKS (path to the pinned gitleaks binary) for secrets; pipx for sast.
 set -euo pipefail
@@ -12,6 +14,13 @@ SEMGREP_VERSION=1.182.0
 
 deps() { (cd "$1" && npm audit --audit-level=moderate); }
 hygiene() { node "$ROOT/scripts/operational-hygiene.mjs" "$1"; }
+history() {
+  if [ "$(git -C "$1" rev-parse --is-shallow-repository)" != "false" ]; then
+    echo "::error::Shallow history cannot be scanned completely; check out with fetch-depth: 0."; return 1
+  fi
+  node "$ROOT/scripts/operational-hygiene.mjs" --history "$1" &&
+    node "$ROOT/scripts/operational-hygiene.mjs" --env PR_TITLE PR_BODY
+}
 
 secrets() {
   local repo="$1"
@@ -111,6 +120,22 @@ selftest() {
   git -C "$WORK/uuid" add . && git -C "$WORK/uuid" "${g[@]}" commit -q -m "add token"
   must_fail "a UUID-valued token under a permission-like name" "generic-api-key" secrets "$WORK/uuid"
 
+  # Non-public references (assembled at run time, like the fake credentials above): in a commit message,
+  # in a diff on a side branch, and in pull-request text.
+  local ref="auto $(printf 're%s' lease)"
+  fixture_repo "$WORK/ref-message"
+  git -C "$WORK/ref-message" "${g[@]}" commit -q --allow-empty -m "tune CI" -m "so $ref ships it"
+  must_fail "a non-public reference in a commit message" "non-public-reference" history "$WORK/ref-message"
+  fixture_repo "$WORK/ref-diff"
+  git -C "$WORK/ref-diff" checkout -q -b feature
+  echo "# see the sibling $(printf 're%s' pository) for $ref" >"$WORK/ref-diff/notes.txt"
+  git -C "$WORK/ref-diff" add . && git -C "$WORK/ref-diff" "${g[@]}" commit -q -m "add notes"
+  git -C "$WORK/ref-diff" checkout -q main
+  must_fail "a non-public reference in a side-branch diff" "non-public-reference" history "$WORK/ref-diff"
+  fixture_repo "$WORK/ref-clean" # clean history, so only the pull-request text can fail
+  pr_text() { PR_TITLE="fix: $ref" history "$WORK/ref-clean"; }
+  must_fail "a non-public reference in a PR title" "PR_TITLE: non-public-reference" pr_text
+
   git clone -q --depth 1 "file://$ROOT" "$WORK/shallow" 2>/dev/null
   must_fail "a shallow clone" "Shallow history" secrets "$WORK/shallow"
 
@@ -135,7 +160,7 @@ JSON
 }
 
 case "${1:-}" in
-  deps|secrets|sast|hygiene) "$1" "${2:-.}" ;;
+  deps|secrets|sast|hygiene|history) "$1" "${2:-.}" ;;
   selftest) selftest ;;
-  *) echo "usage: $0 deps|secrets|sast|hygiene <dir> | selftest" >&2; exit 2 ;;
+  *) echo "usage: $0 deps|secrets|sast|hygiene|history <dir> | selftest" >&2; exit 2 ;;
 esac

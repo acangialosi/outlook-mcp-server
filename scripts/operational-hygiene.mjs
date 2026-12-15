@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +26,36 @@ const rootFiles = new Set([
   ".dockerignore", ".gitignore", ".gitattributes", ".gitleaks.toml", ".env.example",
 ]);
 
+// This public repository must not reveal any non-public system around it. Vocabulary that would itself
+// identify such a system is stored only as SHA-256 digests of lowercase words and adjacent word pairs, so
+// this file cannot leak what it guards. Generic wording patterns are plain regular expressions.
+const blockedDigests = new Set([
+  "90e26799206df4851ba2188ff701fcd1a5c7a36dfcf61690a328a0c9e2e72ce8",
+  "16903c7a4898d982fab69d1f9b86f84345e498ec58965bf6047383688818b4c3",
+  "249215fed826e1cff9368c2c7490760a16f7bd49f875d39a9f23eaf1505d076d",
+  "84f02f082af569b7efc420d80499aa6e41fb06f74236e54cd9abed5663d7d2c3",
+  "788b26357616f05b942de01ef730af4ca32e9af141783ec6be65e812ed323ec3",
+]);
+const nonPublicPatterns = [
+  /\boutlook-mcp-(?!server\b)[a-z0-9-]+/i, // any other repository in this project family
+  /\bacangialosi\/(?!outlook-mcp-server\b)[\w.-]+/i, // any other repository of the owner
+  /\b(?:private|closed[- ]source|companion|sibling|counterpart)\s+(?:repo|repository)\b/i,
+  /\bseparately[ -]managed\b/i,
+  /\bdeploy(?:ment)?\s+(?:repo|repository|operator|configuration)\b/i,
+];
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+// Category-only result: matched text is never returned, because CI logs of a public repository are public.
+export function inspectText(text) {
+  if (nonPublicPatterns.some((pattern) => pattern.test(text))) return ["non-public-reference"];
+  const words = text.toLowerCase().match(/[a-z0-9]+(?:[._][a-z0-9]+)*/g) ?? [];
+  for (let i = 0; i < words.length; i++) {
+    if (blockedDigests.has(digest(words[i])) ||
+        (i + 1 < words.length && blockedDigests.has(digest(`${words[i]} ${words[i + 1]}`)))) return ["non-public-reference"];
+  }
+  return [];
+}
+
 export function inspectFile(path, text) {
   path = path.replaceAll("\\", "/");
   const findings = [];
@@ -47,6 +79,7 @@ export function inspectFile(path, text) {
     if (!/^(?:example\.(?:com|org|net)|(?:[a-z0-9-]+\.)*(?:example|test|invalid))$/i.test(domain)) add("non-synthetic-email");
   }
   if (/-----BEGIN (?:[A-Z ]*PRIVATE KEY|CERTIFICATE)-----/.test(text)) add("key-material");
+  if (path !== "package-lock.json") for (const category of inspectText(text)) add(category);
   return findings;
 }
 
@@ -68,9 +101,31 @@ export async function scanTree(root) {
   return findings;
 }
 
+// Commit messages and every diff on every ref. Reports commit ids and categories only.
+export function scanHistory(repo) {
+  // Messages and diffs are read separately: a path-limited log would skip commits that touch no listed path.
+  const run = (...args) => execFileSync("git", ["-C", repo, "log", "--all", "--no-color", "--format=%x01%H%n%B", ...args],
+    { encoding: "utf8", maxBuffer: 1 << 30 });
+  const findings = [];
+  for (const log of [run(), run("-p", "--diff-merges=separate", "--", ".", ":!package-lock.json")]) {
+    for (const entry of log.split("\x01").slice(1)) {
+      const path = `commit ${entry.slice(0, 12)}`;
+      for (const category of inspectText(entry)) {
+        if (!findings.some((found) => found.path === path)) findings.push({ path, category });
+      }
+    }
+  }
+  return findings;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const findings = await scanTree(resolve(process.argv[2] ?? "."));
+    const [mode, ...rest] = process.argv.slice(2);
+    let findings;
+    if (mode === "--history") findings = scanHistory(resolve(rest[0] ?? "."));
+    else if (mode === "--env") { // pull-request title/body, passed through the environment (never a shell)
+      findings = rest.flatMap((name) => inspectText(process.env[name] ?? "").map((category) => ({ path: name, category })));
+    } else findings = await scanTree(resolve(mode ?? "."));
     for (const { path, category } of findings) console.error(`${path}: ${category}`);
     if (findings.length) process.exitCode = 1;
     else console.log("Operational-information hygiene passed.");
