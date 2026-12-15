@@ -994,6 +994,8 @@ describe("redirect host allowlist (ALLOWED_REDIRECT_HOSTS)", () => {
     assert.deepEqual([...loadConfig({ ...base, ALLOWED_REDIRECT_HOSTS: " Client.Example, localhost ,," }).allowedRedirectHosts],
       ["client.example", "localhost"]);
     assert.equal(loadConfig(base).allowedRedirectHosts, undefined, "absent keeps the default behavior");
+    assert.deepEqual([...loadConfig({ ...base, ALLOWED_REDIRECT_HOSTS: "[0:0:0:0:0:0:0:1]" }).allowedRedirectHosts], ["[::1]"],
+      "hosts are canonicalized like URL.hostname");
     for (const bad of ["https://client.example", "client.example:443", "client.example/cb", "*.example", "a b"]) {
       assert.throws(() => loadConfig({ ...base, ALLOWED_REDIRECT_HOSTS: bad }), /ALLOWED_REDIRECT_HOSTS/, bad);
     }
@@ -1012,6 +1014,8 @@ describe("redirect host allowlist (ALLOWED_REDIRECT_HOSTS)", () => {
     for (const uri of [CLIENT_REDIRECT, "http://localhost:43123/callback"]) {
       assert.equal((await register(app, [uri])).status, 201, uri);
     }
+    const ipv6 = setup({ ALLOWED_REDIRECT_HOSTS: "[0:0:0:0:0:0:0:1]" }).app;
+    assert.equal((await register(ipv6, ["http://[0:0:0:0:0:0:0:1]:43123/callback"])).status, 201, "expanded IPv6 loopback works");
   });
 
   it("completes the normal flow for an allowed client", async () => {

@@ -84,7 +84,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tableName: value.AZURE_TABLE_NAME,
     trustProxy: value.TRUST_PROXY === "true",
     ...(value.ALLOWED_REDIRECT_HOSTS?.trim() ? {
-      allowedRedirectHosts: new Set(value.ALLOWED_REDIRECT_HOSTS.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
+      // Canonicalize with the same URL parser used for matching (e.g. [0:0:0:0:0:0:0:1] -> [::1]).
+      allowedRedirectHosts: new Set(value.ALLOWED_REDIRECT_HOSTS.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)
+        .map((h) => new URL(`http://${h}/`).hostname)),
     } : {}),
     ...(value.ALLOWED_USERS?.trim() ? {
       allowedUsers: new Set(value.ALLOWED_USERS.split(",").map((u) => u.trim().toLowerCase()).filter(Boolean)),
