@@ -26,7 +26,7 @@ These rules are the same in all of the owner's code projects. The sections below
 
 ## This repository
 
-**Merge rule:** Merge only when the owner asks.
+**Merge rule:** an implementation request includes merging; don't wait to be asked. Sensitive changes above still need confirmation.
 
 - This repository contains application source, tests, runtime contract and generic security automation.
 - The application repository is public with owner approval. Keep all contributions suitable for public
