@@ -10,7 +10,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: copilot-review-${{ github.event.pull_request.number }}
+  group: copilot-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -27,17 +27,20 @@ jobs:
         run: |
           filter='.[] | select(.user.login == "copilot-pull-request-reviewer[bot]" and .commit_id == env.HEAD_SHA)
             | if (.body | test("^\\s*Copilot (wasn.t able|was unable|encountered an error)")) then "failed" else "reviewed" end'
+          # An earlier "could not review" reply stays listed after a new request, so keep waiting past it.
+          failed=""
           for _ in $(seq 1 60); do
             result=$(gh api --paginate "$REVIEWS?per_page=100" --jq "$filter") || result=""
             if grep -qx reviewed <<<"$result"; then
               echo "Copilot reviewed $HEAD_SHA."
               exit 0
             fi
-            if grep -qx failed <<<"$result"; then
-              echo "::error::Copilot could not review $HEAD_SHA. Request the review again, then re-run this job."
-              exit 1
-            fi
+            if grep -qx failed <<<"$result"; then failed=yes; fi
             sleep 30
           done
-          echo "::error::No Copilot review of $HEAD_SHA after 30 minutes. Request one, then re-run this job."
+          if [ -n "$failed" ]; then
+            echo "::error::Copilot could not review $HEAD_SHA. Request the review again, then re-run this job."
+          else
+            echo "::error::No Copilot review of $HEAD_SHA after 30 minutes. Request one, then re-run this job."
+          fi
           exit 1
