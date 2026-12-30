@@ -1,5 +1,32 @@
 # Application boundary
 
+## Common rules
+
+These rules are the same in all of the owner's code projects. The sections below may be stricter.
+
+### Delivery
+- Work on a feature branch and deliver through a pull request. Never push to `main`.
+- Keep the change focused and preserve unrelated work.
+- Add or update tests when behavior changes. Never weaken, skip or delete a test to make a check pass.
+- Report only the checks you ran, and say what you did not. If you are blocked, name the blocker.
+- Never commit secrets, credentials or personal data.
+
+### Code review
+- Copilot reviews each pull request and each push. Wait for its review of the latest commit.
+- Check every comment against the code. Do not apply suggestions blindly.
+- Fix valid findings. For a rejected finding, reply with the reason.
+- Resolve a thread only after the fix is pushed or the reason is posted. Leave it open if the owner must decide.
+- Never approve your own work or bypass branch protection.
+
+### Merging
+- Merge only when checks pass, the latest commit is reviewed, threads are resolved and the merge rule below allows it.
+- Always get the owner's confirmation before merging changes to workflows, Dependabot, agent instructions,
+  security tooling, deploy or release code, or code that handles tokens or secrets.
+
+## This repository
+
+**Merge rule:** Merge only when the owner asks.
+
 - This repository contains application source, tests, runtime contract and generic security automation.
 - The application repository is public with owner approval. Keep all contributions suitable for public
   source; changes to visibility still require explicit owner approval.

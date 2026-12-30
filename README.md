@@ -159,9 +159,8 @@ single-maintainer workflow, with extra approval for unattributed changes enabled
 The [active all-branch review ruleset](https://github.com/acangialosi/outlook-mcp-server/rules/26517516)
 automatically requests Copilot code review when a pull request opens
 and when new commits are pushed, including draft pull requests. Automatic review does not replace
-the required CI checks or the requirement to resolve every review thread before merging.
-The JSON files in [`.github/rulesets`](.github/rulesets) are reproducible settings templates;
-the live repository rulesets, not these files alone, enforce protection.
+the required CI checks or the requirement to resolve every review thread before merging. Only the
+live repository rulesets enforce protection.
 
 The lightweight hygiene gate scans the working tree, including ignored environment/key/artifact files.
 It rejects unexpected paths outside the source allowlist, deployment directories/workflows, binary/key
