@@ -10,12 +10,13 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: copilot-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  # A new push cancels the wait for the old commit. A re-run gets its own group per commit, so
+  # re-running an old commit cannot cancel the current check.
+  group: copilot-review-${{ github.event.pull_request.number }}${{ github.run_attempt > 1 && format('-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
   copilot-review:
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -24,21 +25,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVIEWS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
+          # A skipped job counts as passing, so a draft must fail instead.
+          if [ "$DRAFT" = true ]; then
+            echo "::error::Draft pull request. The check runs again when it is marked ready."
+            exit 1
+          fi
           filter='.[] | select(.user.login == "copilot-pull-request-reviewer[bot]" and .commit_id == env.HEAD_SHA)
             | if (.body | test("^\\s*Copilot (wasn.t able|was unable|encountered an error)")) then "failed" else "reviewed" end'
           # An earlier "could not review" reply stays listed after a new request, so keep waiting past it.
           failed=""
-          for _ in $(seq 1 60); do
-            result=$(gh api --paginate "$REVIEWS?per_page=100" --jq "$filter") || result=""
+          lookup=""
+          for attempt in $(seq 1 61); do
+            if [ "$attempt" -gt 1 ]; then sleep 30; fi
+            if result=$(gh api --paginate "$REVIEWS?per_page=100" --jq "$filter"); then
+              lookup=""
+            else
+              lookup=failed
+              result=""
+            fi
             if grep -qx reviewed <<<"$result"; then
               echo "Copilot reviewed $HEAD_SHA."
               exit 0
             fi
             if grep -qx failed <<<"$result"; then failed=yes; fi
-            sleep 30
           done
-          if [ -n "$failed" ]; then
+          if [ -n "$lookup" ]; then
+            echo "::error::Could not list the reviews of this pull request. Re-run this job."
+          elif [ -n "$failed" ]; then
             echo "::error::Copilot could not review $HEAD_SHA. Request the review again, then re-run this job."
           else
             echo "::error::No Copilot review of $HEAD_SHA after 30 minutes. Request one, then re-run this job."
