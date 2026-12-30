@@ -2,8 +2,12 @@ name: Copilot review
 
 # Passes once Copilot has reviewed the latest commit. Comments are enforced separately by the
 # ruleset's "require conversation resolution". No approval is needed and no secret is used.
+# pull_request_target runs the copy on the default branch, so a pull request cannot edit its own gate.
+# That is safe only because this job checks out no code and its token can only read pull requests.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
