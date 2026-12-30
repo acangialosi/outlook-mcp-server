@@ -27,6 +27,7 @@ describe("operational-information hygiene", () => {
       assert.ok(inspectFile(path, "").length, path);
     }
     assert.deepEqual(inspectFile(".env.example", "ENTRA_CLIENT_ID="), []);
+    assert.deepEqual(inspectFile(".github/workflows/copilot-review.yml", ""), []);
   });
   it("permits documented public constants and reserved-domain synthetic examples only", () => {
     assert.deepEqual(inspectFile("src/config.ts", "9188040d-6c67-4c5b-b112-36a304b66dad"), []);
