@@ -12,7 +12,8 @@ These rules are the same in all of the owner's code projects. The sections below
 - Never commit secrets, credentials or personal data.
 
 ### Code review
-- Copilot reviews each pull request and each push. Wait for its review of the latest commit.
+- Iterate in draft. Mark the pull request ready before expecting a Copilot review, then wait for its review
+  of the latest commit. If none arrives, say so.
 - Check every comment against the code. Do not apply suggestions blindly.
 - Fix valid findings. For a rejected finding, reply with the reason.
 - Resolve a thread only after the fix is pushed or the reason is posted. Leave it open if the owner must decide.
