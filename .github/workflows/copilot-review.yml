@@ -9,12 +9,8 @@ on:
 permissions:
   pull-requests: read
 
-concurrency:
-  # A new push cancels the wait for the old commit. A re-run gets its own group per commit, so
-  # re-running an old commit cannot cancel the current check.
-  group: copilot-review-${{ github.event.pull_request.number }}${{ github.run_attempt > 1 && format('-{0}', github.event.pull_request.head.sha) || '' }}
-  cancel-in-progress: true
-
+# No concurrency group: each run reads the pull request as it is now and stops by itself
+# when a newer commit has arrived or the pull request is a draft.
 jobs:
   copilot-review:
     runs-on: ubuntu-latest
@@ -23,36 +19,46 @@ jobs:
       - name: Wait for Copilot's review of this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEWS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews
+          PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          # A skipped job counts as passing, so a draft must fail instead.
-          if [ "$DRAFT" = true ]; then
-            echo "::error::Draft pull request. The check runs again when it is marked ready."
-            exit 1
-          fi
           filter='.[] | select(.user.login == "copilot-pull-request-reviewer[bot]" and .commit_id == env.HEAD_SHA)
             | if (.body | test("^\\s*Copilot (wasn.t able|was unable|encountered an error)")) then "failed" else "reviewed" end'
+          deadline=$((SECONDS + 1800))
+          moved=0
+          draft_seen=0
           # An earlier "could not review" reply stays listed after a new request, so keep waiting past it.
           failed=""
-          lookup=""
-          for attempt in $(seq 1 61); do
-            if [ "$attempt" -gt 1 ]; then sleep 30; fi
-            if result=$(gh api --paginate "$REVIEWS?per_page=100" --jq "$filter"); then
-              lookup=""
-            else
-              lookup=failed
-              result=""
+          while true; do
+            lookup=failed
+            if state=$(timeout 60 gh api "$PR" --jq '"\(.head.sha) \(.draft)"'); then
+              read -r head draft <<<"$state"
+              # Seen twice in a row before acting, as the API can lag just after a push.
+              if [ "$head" != "$HEAD_SHA" ]; then moved=$((moved + 1)); else moved=0; fi
+              if [ "$draft" = true ]; then draft_seen=$((draft_seen + 1)); else draft_seen=0; fi
+              if [ "$moved" -ge 2 ]; then
+                echo "::error::A newer commit replaced $HEAD_SHA; its own run checks it."
+                exit 1
+              fi
+              # A skipped job would count as passing, so a draft fails instead.
+              if [ "$draft_seen" -ge 2 ]; then
+                echo "::error::Draft pull request. The check runs again when it is marked ready."
+                exit 1
+              fi
+              if result=$(timeout 60 gh api --paginate "$PR/reviews?per_page=100" --jq "$filter"); then
+                lookup=""
+                if [ "$moved$draft_seen" = 00 ] && grep -qx reviewed <<<"$result"; then
+                  echo "Copilot reviewed $HEAD_SHA."
+                  exit 0
+                fi
+                if grep -qx failed <<<"$result"; then failed=yes; fi
+              fi
             fi
-            if grep -qx reviewed <<<"$result"; then
-              echo "Copilot reviewed $HEAD_SHA."
-              exit 0
-            fi
-            if grep -qx failed <<<"$result"; then failed=yes; fi
+            if [ "$SECONDS" -ge "$deadline" ]; then break; fi
+            sleep 30
           done
           if [ -n "$lookup" ]; then
-            echo "::error::Could not list the reviews of this pull request. Re-run this job."
+            echo "::error::Could not read this pull request. Re-run this job."
           elif [ -n "$failed" ]; then
             echo "::error::Copilot could not review $HEAD_SHA. Request the review again, then re-run this job."
           else
